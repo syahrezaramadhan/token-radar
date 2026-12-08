@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Token Radar — which pre-token protocol is worth farming</title>
+<link rel="stylesheet" href="app.css">
+<script src="../data.js" defer></script>
+<script src="app.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#board">Skip to the board</a>
+<div class="shell">
+  <header class="top">
+    <div class="brand"><span class="mark" aria-hidden="true"></span><span class="brand-name">TOKEN RADAR</span><span class="brand-model" id="model-version"></span></div>
+    <div class="top-meta" id="top-meta"></div>
+  </header>
+
+  <section class="lede" aria-labelledby="page-title">
+    <div>
+      <h1 id="page-title">Which pre-token protocol is worth farming?</h1>
+      <p>Every protocol in the sealed snapshot that has no token yet and could actually launch one,
+      ranked by the value its launch would imply. Wrapped, staked and bridged products do not launch
+      tokens, so the same rule the snapshot's own watchlist uses keeps them out of the ranking,
+      however large their TVL. The value is not a guess at a price: it is the protocol's TVL priced
+      at the multiple the market already pays for the same kind of protocol, adjusted for its growth,
+      its reach across chains and how long it has run with no token. Protocols whose token already
+      trades are kept apart, in the Live view, so they never crowd the ranking.</p>
+    </div>
+    <dl class="facts" id="facts"></dl>
+  </section>
+
+  <section class="controls" aria-label="Filter and sort the board">
+    <div class="field">
+      <label for="q">Search</label>
+      <input id="q" type="search" placeholder="Name or slug" autocomplete="off">
+    </div>
+    <div class="field">
+      <label for="category">Category</label>
+      <select id="category"></select>
+    </div>
+    <div class="field">
+      <label for="chain">Chain</label>
+      <select id="chain"></select>
+    </div>
+    <div class="tabs" role="group" aria-label="Which set to show">
+      <button type="button" id="tab-board" aria-pressed="true">Pre-token</button>
+      <button type="button" id="tab-live" aria-pressed="false">Live token</button>
+    </div>
+    <p class="count" id="count" aria-live="polite"></p>
+  </section>
+
+  <main class="panel" id="board">
+    <div class="table-wrap">
+      <table>
+        <thead><tr id="head-row"></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <div class="empty" id="empty" hidden>
+      <h2>No protocol matches</h2>
+      <p>Try a shorter search, another category or another chain.</p>
+      <button class="button primary" type="button" id="clear">Clear the filters</button>
+    </div>
+  </main>
+
+  <section class="model panel" aria-labelledby="model-title">
+    <h2 id="model-title">How the ranking is made</h2>
+    <p class="formula" id="formula"></p>
+    <p>Every number in the formula comes from the snapshot itself. The peer multiple is the median
+    market-cap to TVL ratio of the live-token protocols in the same category; a category with fewer
+    than three live peers falls back to the global median. No protocol name is ever special-cased:
+    the same function scores every row, and the page recomputes each row's value from the figures
+    it shows.</p>
+    <h3>Peer multiples by category</h3>
+    <div class="table-wrap">
+      <table class="calibration">
+        <thead><tr><th>Category</th><th class="num">Peer multiple</th><th class="num">Live peers</th></tr></thead>
+        <tbody id="calibration"></tbody>
+      </table>
+    </div>
+    <p class="note">The watchlist is the floor, never the ceiling: the board ranks the whole watchlist
+    plus every other pre-token protocol the snapshot carries that could actually launch a token, so a
+    small protocol below the floor is still a launch to rank, while a bridge or a wrapped stake is
+    not a launch at all. The farm plan under each protocol is a seven-step plan derived from its
+    own category, chains, TVL and age, with a cost and a time for every step.</p>
+  </section>
+</div>
+
+<dialog class="detail" id="detail" aria-labelledby="detail-title">
+  <div class="detail-head">
+    <div>
+      <p class="sub" id="detail-sub"></p>
+      <h2 id="detail-title"></h2>
+      <p class="sub" id="detail-meta"></p>
+    </div>
+    <button class="close" type="button" id="detail-close">Close</button>
+  </div>
+  <div class="detail-section" id="detail-model"></div>
+  <div class="detail-section">
+    <h3>Farm plan</h3>
+    <ol class="steps" id="detail-steps"></ol>
+  </div>
+</dialog>
+
+<noscript><p class="noscript">This radar needs JavaScript: the board is rendered from the snapshot's data.</p></noscript>
+</body>
+</html>
