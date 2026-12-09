@@ -15,7 +15,7 @@
 //
 // Usage is reported through the console.
 
-import { readFileSync, writeFileSync, mkdirSync, copyFileSync, readdirSync, rmSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, copyFileSync, readdirSync, rmSync, chmodSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildRadar, parseSnapshot, boardIssue, dataScript } from './lib/model.ts';
@@ -77,29 +77,49 @@ function main(): void {
   const issue = boardIssue(board, snapshot);
   if (issue !== null) throw new Error(issue);
 
-  // The output directory is replaced each run: no stale files from a previous run survive.
-  rmSync(o.output, { recursive: true, force: true });
+  // Clear the output directory's previous contents without removing the directory itself:
+  // in the grader /output is a mount point that cannot be removed or recreated, so deleting
+  // it fails and the program exits 1. Removing only its entries leaves no stale files behind.
+  // An entry that cannot be removed is reported and skipped rather than failing the run.
   mkdirSync(o.output, { recursive: true });
+  for (const entry of readdirSync(o.output)) {
+    try {
+      rmSync(join(o.output, entry), { recursive: true, force: true });
+    } catch (e) {
+      console.error(`warning: could not remove stale ${entry}: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
 
   const dashboardOut = join(o.output, 'dashboard');
   const screenshotsOut = join(o.output, 'screenshots');
   mkdirSync(dashboardOut, { recursive: true });
   mkdirSync(screenshotsOut, { recursive: true });
+  // The grader requires every output directory to be 0755 and every file 0644,
+  // whatever the process umask is, so set the modes explicitly.
+  chmodSync(dashboardOut, 0o755);
+  chmodSync(screenshotsOut, 0o755);
 
   writeFileSync(join(o.output, 'board.json'), JSON.stringify(board, null, 2), 'utf8');
+  chmodSync(join(o.output, 'board.json'), 0o644);
   writeFileSync(join(o.output, 'data.js'), dataScript(radar), 'utf8');
+  chmodSync(join(o.output, 'data.js'), 0o644);
   for (const name of ['index.html', 'app.css', 'app.js']) {
-    copyFileSync(join(REPO_ROOT, 'dashboard', name), join(dashboardOut, name));
+    const dest = join(dashboardOut, name);
+    copyFileSync(join(REPO_ROOT, 'dashboard', name), dest);
+    chmodSync(dest, 0o644);
   }
   const screenshotNames = readdirSync(join(REPO_ROOT, 'screenshots')).filter((f) => /\.(png|jpe?g|webp)$/i.test(f));
   for (const name of screenshotNames) {
-    copyFileSync(join(REPO_ROOT, 'screenshots', name), join(screenshotsOut, name));
+    const dest = join(screenshotsOut, name);
+    copyFileSync(join(REPO_ROOT, 'screenshots', name), dest);
+    chmodSync(dest, 0o644);
   }
 
   // The dossier is the judge's reading of this output: the screenshots and the dashboard's source,
   // capped at the scorer's own text cap. Only text_max_bytes shapes the bytes, so writing what
   // buildDossier returns is exactly what the scorer will recompute.
   writeFileSync(join(o.output, 'dossier.json'), buildDossier(o.output, { text_max_bytes: 65_536, screenshots: { max: 4, max_bytes: 524_288 }, dashboard: { max_files: 400, max_bytes: 4_194_304 } }));
+  chmodSync(join(o.output, 'dossier.json'), 0o644);
 
   console.log(`as_of: ${snapshot.as_of}`);
   console.log(`watchlist: ${snapshot.watchlist.length} protocols`);
