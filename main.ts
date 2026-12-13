@@ -1,19 +1,8 @@
-// The token radar's entrypoint: one snapshot in, one dashboard out.
-//
-// The sealed snapshot is at /input/snapshot.json. Locally, the snapshot may be passed as --input
-// instead. The entrypoint reads the snapshot, builds the ranked board from the model's single
-// function, writes the board and the dashboard's dataset, and copies the dashboard and the three
-// screenshots into /output, where the grader reads them. The dossier is a manifest of the files the
-// grader produced, written from the vendor's own builder.
-//
-// Usage:
-//
-//   node main.ts                     # reads /input/snapshot.json, writes /output
-//   node main.ts --input snapshot.json --out out
-//   node main.ts --in-dir input --out-dir out
-//   node main.ts --help
-//
-// Usage is reported through the console.
+// Token launch radar v2 entrypoint: sealed snapshot in, dashboard out.
+// Reads /input/snapshot.json (or --input), builds the ranked board with
+// lib/model.ts, writes board.json + data.js, copies dashboard/ and
+// screenshots/ into the output dir, and writes dossier.json with the
+// vendor builder. Deterministic: two runs write identical bytes.
 
 import { readFileSync, writeFileSync, mkdirSync, copyFileSync, readdirSync, rmSync, chmodSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
@@ -21,121 +10,91 @@ import { fileURLToPath } from 'node:url';
 import { buildRadar, parseSnapshot, boardIssue, dataScript } from './lib/model.ts';
 import { buildDossier } from './vendor/makefun-board.ts';
 
-const REPO_ROOT = dirname(fileURLToPath(import.meta.url));
+const ROOT = dirname(fileURLToPath(import.meta.url));
 
-const USAGE = `Token radar: one snapshot in, one dashboard out.
-
-usage: node main.ts [--input <snapshot.json>] [--out <dir>] [--help]
-
-  --input <snapshot.json>   The snapshot to rank; defaults to /input/snapshot.json.
-  --in-dir <dir>            The input directory to look for snapshot.json.
-  --out <dir>               Where to write the board, data.js, dashboard and screenshots;
-                            defaults to /output. If MAKEFUN_OUTPUT_DIR is set, that wins.
-  --help                    Show this usage.
-
-The dashboard's output is a static page: it reads the snapshot's sealed data, not the network.
-The dashboard and the three screenshots are copied into /output unchanged.
-`;
-
-interface Options {
-  input: string;
-  output: string;
-}
-
-function options(): Options {
+function parseArgs(): { input: string; output: string } {
   const args = process.argv.slice(2);
   let input: string | undefined;
   let output: string | undefined;
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!;
     if (a === '--help') {
-      console.log(USAGE);
+      console.log('usage: node main.ts [--input <snapshot.json>] [--out <dir>]');
       process.exit(0);
-    } else if (a === '--input' && i + 1 < args.length) {
-      input = args[++i];
-    } else if (a === '--in-dir' && i + 1 < args.length) {
-      input = join(args[++i]!, 'snapshot.json');
-    } else if (a === '--out' && i + 1 < args.length) {
-      output = args[++i];
-    } else {
-      console.log(USAGE);
-      process.exit(1);
-    }
+    } else if (a === '--input' && i + 1 < args.length) input = args[++i];
+    else if (a === '--in-dir' && i + 1 < args.length) input = join(args[++i]!, 'snapshot.json');
+    else if (a === '--out' && i + 1 < args.length) output = args[++i];
+    else if (a === '--out-dir' && i + 1 < args.length) output = args[++i];
+    else { console.error('unknown argument: ' + a); process.exit(1); }
   }
-  const defaultInput = '/input/snapshot.json';
-  const defaultOutput = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
   return {
-    input: input !== undefined ? resolve(input) : defaultInput,
-    output: output !== undefined ? resolve(output) : resolve(defaultOutput),
+    input: input !== undefined ? resolve(input) : '/input/snapshot.json',
+    output: output !== undefined ? resolve(output)
+      : resolve(process.env.MAKEFUN_OUTPUT_DIR ?? '/output'),
   };
 }
 
 function main(): void {
-  const o = options();
-  const snapshot = parseSnapshot(readFileSync(o.input, 'utf8'));
+  const { input, output } = parseArgs();
+  const snapshot = parseSnapshot(readFileSync(input, 'utf8'));
   const { board, radar } = buildRadar(snapshot);
   const issue = boardIssue(board, snapshot);
-  if (issue !== null) throw new Error(issue);
+  if (issue !== null) throw new Error('board invalid: ' + issue);
 
-  // Clear the output directory's previous contents without removing the directory itself:
-  // in the grader /output is a mount point that cannot be removed or recreated, so deleting
-  // it fails and the program exits 1. Removing only its entries leaves no stale files behind.
-  // An entry that cannot be removed is reported and skipped rather than failing the run.
-  mkdirSync(o.output, { recursive: true });
-  for (const entry of readdirSync(o.output)) {
-    try {
-      rmSync(join(o.output, entry), { recursive: true, force: true });
-    } catch (e) {
-      console.error(`warning: could not remove stale ${entry}: ${e instanceof Error ? e.message : String(e)}`);
-    }
+  mkdirSync(output, { recursive: true });
+  // Clear contents, never the directory itself (/output is a mount point
+  // in the grader; removing it fails and the run exits 1).
+  for (const entry of readdirSync(output)) {
+    try { rmSync(join(output, entry), { recursive: true, force: true }); }
+    catch (e) { console.error('warning: could not remove stale ' + entry); }
   }
-
-  const dashboardOut = join(o.output, 'dashboard');
-  const screenshotsOut = join(o.output, 'screenshots');
+  const dashboardOut = join(output, 'dashboard');
+  const screenshotsOut = join(output, 'screenshots');
   mkdirSync(dashboardOut, { recursive: true });
   mkdirSync(screenshotsOut, { recursive: true });
-  // The grader requires every output directory to be 0755 and every file 0644,
-  // whatever the process umask is, so set the modes explicitly.
   chmodSync(dashboardOut, 0o755);
   chmodSync(screenshotsOut, 0o755);
 
-  writeFileSync(join(o.output, 'board.json'), JSON.stringify(board, null, 2), 'utf8');
-  chmodSync(join(o.output, 'board.json'), 0o644);
-  writeFileSync(join(o.output, 'data.js'), dataScript(radar), 'utf8');
-  chmodSync(join(o.output, 'data.js'), 0o644);
-  for (const name of ['index.html', 'app.css', 'app.js']) {
+  const write = (path: string, text: string) => {
+    writeFileSync(path, text, 'utf8');
+    chmodSync(path, 0o644);
+  };
+  write(join(output, 'board.json'), JSON.stringify(board, null, 2));
+  write(join(output, 'data.js'), dataScript(radar));
+  for (const name of readdirSync(join(ROOT, 'dashboard')).sort()) {
     const dest = join(dashboardOut, name);
-    copyFileSync(join(REPO_ROOT, 'dashboard', name), dest);
+    copyFileSync(join(ROOT, 'dashboard', name), dest);
     chmodSync(dest, 0o644);
   }
-  const screenshotNames = readdirSync(join(REPO_ROOT, 'screenshots')).filter((f) => /\.(png|jpe?g|webp)$/i.test(f));
-  for (const name of screenshotNames) {
+  const shots = readdirSync(join(ROOT, 'screenshots'))
+    .filter((f) => /\.(png|jpe?g)$/i.test(f)).sort();
+  for (const name of shots) {
     const dest = join(screenshotsOut, name);
-    copyFileSync(join(REPO_ROOT, 'screenshots', name), dest);
+    copyFileSync(join(ROOT, 'screenshots', name), dest);
     chmodSync(dest, 0o644);
   }
+  write(join(output, 'dossier.json'), buildDossier(output, {
+    text_max_bytes: 65_536,
+    screenshots: { max: 4, max_bytes: 524_288 },
+    dashboard: { max_files: 400, max_bytes: 4_194_304 },
+  }));
 
-  // The dossier is the judge's reading of this output: the screenshots and the dashboard's source,
-  // capped at the scorer's own text cap. Only text_max_bytes shapes the bytes, so writing what
-  // buildDossier returns is exactly what the scorer will recompute.
-  writeFileSync(join(o.output, 'dossier.json'), buildDossier(o.output, { text_max_bytes: 65_536, screenshots: { max: 4, max_bytes: 524_288 }, dashboard: { max_files: 400, max_bytes: 4_194_304 } }));
-  chmodSync(join(o.output, 'dossier.json'), 0o644);
-
-  console.log(`as_of: ${snapshot.as_of}`);
-  console.log(`watchlist: ${snapshot.watchlist.length} protocols`);
-  console.log(`board: ${board.length} rows`);
-  console.log(`live: ${radar.live.length} protocols`);
-  console.log(`screenshots: ${screenshotNames.length} files (${screenshotNames.join(', ')})`);
-  console.log(`wrote ${o.output}/board.json, ${o.output}/data.js, ${o.output}/dashboard/, ${o.output}/screenshots/, ${o.output}/dossier.json`);
-  for (const row of board.slice(0, 5)) {
-    console.log(`#${row.rank} ${row.name}: implied $${row.implied_value_usd.toLocaleString('en-US')} (TVL $${row.tvl_usd.toLocaleString('en-US')}, peer multiple ${row.model.peer_multiple}, growth ${row.model.growth_pct}%)`);
+  const a = radar.accounting;
+  console.log(`snapshot ${snapshot.as_of}: ${a.snapshot_protocols} protocols, ` +
+    `${a.token_recorded} token recorded, ${a.eligible_pre_token} eligible pre-token, ` +
+    `watchlist ${a.watchlist_on_board}/${a.watchlist} on board`);
+  console.log(`value model CV MAE log10 ${radar.validation.cv_mae_log10} ` +
+    `(peer-median baseline ${radar.validation.peer_cv_mae_log10}); ` +
+    `readiness AUC ${radar.readiness_validation.cv_auc}`);
+  console.log(`board: ${board.length} rows, screenshots: ${shots.length}`);
+  for (const row of radar.rows.slice(0, 5)) {
+    console.log(`#${row.rank} ${row.name}: implied $${row.implied_value_usd.toLocaleString('en-US')} ` +
+      `readiness ${(row.readiness * 100).toFixed(0)}% ${row.economics.verdict} ` +
+      `$${row.economics.net_per_hour_usd}/h rank range ${row.rank_lo}-${row.rank_hi}`);
   }
 }
 
-try {
-  main();
-} catch (e) {
-  const msg = e instanceof Error ? e.message : String(e);
-  console.error(msg);
+try { main(); } catch (e) {
+  console.error(e instanceof Error ? e.message : String(e));
   process.exit(1);
 }
